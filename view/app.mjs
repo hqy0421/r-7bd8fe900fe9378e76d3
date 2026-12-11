@@ -82,6 +82,17 @@ async function runSheetAction(action, value) {
   } else if (action === 'notes') {
     const page = desk.store.ready(value);
     if (page) downloadSheetNotes(directory, page);
+  } else if (action === 'picture') {
+    /* Keep the reader on this sheet while its figure is filled in. */
+    const anchor = sheets.anchor(value);
+    desk.show('正在取回 ' + entry.label + ' 的图件');
+    await desk.loadImage(value, desk.store.pixelState(value).state === 'error');
+    const state = desk.store.pixelState(value);
+    if (state.state === 'error') {
+      desk.show('图件未交付 · ' + state.error);
+    }
+    requestPaint();
+    requestAnimationFrame(() => sheets.hold(value, anchor));
   } else if (action === 'image') {
     const canvas = sheets.canvas(value);
     if (canvas) {

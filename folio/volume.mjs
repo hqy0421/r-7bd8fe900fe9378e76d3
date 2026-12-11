@@ -2,13 +2,14 @@
 import { Directory, writeVolumeHeader } from './directory.mjs';
 import { encodeSheet } from './sheet.mjs';
 import {
-  FILE_HEADER_BYTES, INDEX_RESERVATION, MAX_FILE_BYTES, MAX_PAGES, alignOffset,
-  encodeJson, fnv32, hex32, requireFormat,
+  FILE_HEADER_BYTES, INDEX_RESERVATION, MAX_FILE_BYTES, MAX_PAGES, SHEET_HEADER_BYTES, alignOffset,
+  binaryView, encodeJson, fnv32, hex32, requireFormat,
 } from './format.mjs';
 import { makeSurveySheet, surveyOrder, volumeInfo } from './survey.mjs';
 
 function describeRecord(descriptor, ordinal, offset, bytes) {
   const { id, label, title, sector } = descriptor;
+  const header = binaryView(bytes);
   return {
     id,
     label,
@@ -18,6 +19,7 @@ function describeRecord(descriptor, ordinal, offset, bytes) {
     start: offset,
     end: offset + bytes.length - 1,
     checksum: hex32(fnv32(bytes)),
+    textBytes: SHEET_HEADER_BYTES + header.getUint32(12, true),
   };
 }
 

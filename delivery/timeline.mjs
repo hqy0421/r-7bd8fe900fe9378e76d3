@@ -12,6 +12,10 @@ function out(row, now) {
     item: row.item,
     source: row.source,
     range: row.range,
+    page: row.page,
+    part: row.part,
+    verified: row.verified ?? null,
+    cached: row.cached ?? false,
     responseRange: row.responseRange,
     status: row.status,
     state: row.state,
@@ -49,7 +53,7 @@ export class TraceBook {
     }
   }
 
-  begin({ owner, item, source, range = '' }) {
+  begin({ owner, item, source, range = '', page = null, part = '' }) {
     const now = performance.now();
     const row = {
       id: ++this.sequence,
@@ -61,6 +65,8 @@ export class TraceBook {
       item,
       source,
       range,
+      page,
+      part,
       responseRange: null,
       status: null,
       state: 'reading',
@@ -97,8 +103,14 @@ export class TraceBook {
     }
   }
 
-  complete(row, useful) {
+  cached(row) {
+    row.cached = true;
+    this.changed();
+  }
+
+  complete(row, useful, verified = undefined) {
     row.useful = useful;
+    if (verified !== undefined) row.verified = verified;
     row.state = 'complete';
     row.end = performance.now();
     this.changed();

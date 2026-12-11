@@ -47,6 +47,25 @@ test('compatibility line ignores Range while the downloadable artifact opens', a
   assert.match(artifact.headers.get('content-disposition'), /range-folio-autumn.rfv/);
 });
 
+test('a partial text range is served on its own and never advertises a whole page', async () => {
+  const entry = catalog.pages[16];
+  const head = await fetch(site + '/binary/spring.rfv', { headers: { Range: 'bytes=' + entry.start + '-' + (entry.start + 31) } });
+  assert.equal(head.status, 206);
+  assert.equal(head.headers.get('content-range'), 'bytes ' + entry.start + '-' + (entry.start + 31) + '/' + catalog.size);
+  const header = new Uint8Array(await head.arrayBuffer());
+  assert.equal(header.length, 32);
+  assert.equal(new TextDecoder().decode(header.subarray(0, 4)), 'SHT1');
+  const notesLength = new DataView(header.buffer).getUint32(12, true);
+  const notesStart = entry.start + 32;
+  const notes = await fetch(site + '/binary/spring.rfv', { headers: { Range: 'bytes=' + notesStart + '-' + (notesStart + notesLength - 1) } });
+  assert.equal(notes.status, 206);
+  const noteBytes = new Uint8Array(await notes.arrayBuffer());
+  assert.equal(noteBytes.length, notesLength);
+  assert.ok(notesLength + 32 < entry.bytes);
+  const text = new TextDecoder().decode(noteBytes);
+  assert.match(text, /"summary"/);
+});
+
 test('the normal app and public module are served', async () => {
   const app = await fetch(site);
   assert.equal(app.status, 200);

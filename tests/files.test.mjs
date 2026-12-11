@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { Directory, directoryFromBytes } from '../folio/directory.mjs';
-import { FILE_HEADER_BYTES, parseContentRange, parseRangeHeader } from '../folio/format.mjs';
-import { decodeSheet } from '../folio/sheet.mjs';
+import { FILE_HEADER_BYTES, fnv32, parseContentRange, parseRangeHeader } from '../folio/format.mjs';
+import { decodeSheet, decodeSheetHeader, decodeSheetNotes, decodeSheetPixels } from '../folio/sheet.mjs';
 import { buildSurveyVolume } from '../folio/volume.mjs';
 import { makeHandoff, sheetMarkdown } from '../handoff/documents.mjs';
 import { checkHandoff } from '../handoff/check.mjs';
@@ -34,6 +34,25 @@ test('the binary catalog has exact byte addresses and separate autumn print vari
     directory.verify(entry, bytes);
     assert.equal(decodeSheet(bytes, entry).notes.stations.length, 6);
   }
+});
+
+test('a sheet separates its header, note block and raster so the notes alone are readable', () => {
+  const entry = spring.directory.at(2);
+  const raw = spring.bytes.subarray(entry.start, entry.end + 1);
+  const header = decodeSheetHeader(raw.subarray(0, 32), entry);
+  const notes = decodeSheetNotes(raw.subarray(32, 32 + header.notesLength), entry, header);
+  assert.equal(notes.pixels, null);
+  assert.equal(notes.textBytes, 32 + header.notesLength);
+  assert.ok(notes.textBytes < entry.bytes);
+  assert.match(notes.notes.summary, /基准|校准|潮位|标钉/);
+  assert.equal(notes.notes.stations.length, 6);
+  const pixels = decodeSheetPixels(raw.subarray(notes.textBytes), notes.pixelBytes);
+  assert.equal(pixels.length, notes.pixelBytes);
+  const whole = new Uint8Array(entry.bytes);
+  whole.set(raw.subarray(0, notes.textBytes));
+  whole.set(pixels, notes.textBytes);
+  assert.equal(fnv32(whole), fnv32(raw));
+  assert.throws(() => decodeSheetHeader(raw.subarray(0, 32), { ...entry, bytes: entry.bytes + 1 }), /目录/);
 });
 
 test('broken volume catalog and overlapping records are rejected', () => {

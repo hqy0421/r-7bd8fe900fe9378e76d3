@@ -43,6 +43,11 @@ function validateSheet(record, ordinal, previousEnd, size) {
   requireFormat(unsigned(record.start, size - 1) && record.start > previousEnd, '页地址重叠或越界');
   requireFormat(unsigned(record.end, size - 1) && record.end > record.start, '页地址结束位置无效');
   requireFormat(/^[0-9a-f]{8}$/u.test(record.checksum), '图页指纹无效');
+  const bytes = inclusiveLength(record.start, record.end);
+  const textBytes = record.textBytes === undefined ? null : record.textBytes;
+  if (textBytes !== null) {
+    requireFormat(unsigned(textBytes, bytes) && textBytes >= 64 && textBytes < bytes, '页正文长度无效');
+  }
   return {
     id,
     label,
@@ -52,7 +57,8 @@ function validateSheet(record, ordinal, previousEnd, size) {
     start: record.start,
     end: record.end,
     checksum: record.checksum,
-    bytes: inclusiveLength(record.start, record.end),
+    bytes,
+    textBytes,
     range: formatRange(record.start, record.end),
   };
 }

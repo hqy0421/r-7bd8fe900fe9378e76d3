@@ -49,7 +49,7 @@ export function encodeSheet({ width, height, notes, pixels }) {
   return bytes;
 }
 
-export function decodeSheet(bytes, entry) {
+export function decodeSheetHeader(bytes, entry) {
   requireFormat(bytes.length >= SHEET_HEADER_BYTES, '页首未读完整');
   expectMagic(bytes, PAGE_MAGIC, '图页');
   const header = binaryView(bytes);
@@ -61,15 +61,53 @@ export function decodeSheet(bytes, entry) {
   validateDimensions(width, height);
   requireFormat(layout === 1, '该页栅格布局不受支持');
   requireFormat(notesLength > 0 && notesLength <= MAX_NOTES_BYTES && pixelLength === width * height, '页体布局无效');
-  const pixelsAt = SHEET_HEADER_BYTES + notesLength;
-  requireFormat(bytes.length === pixelsAt + pixelLength, '页体没有完整到达');
-  const notes = validateNotes(decodeJson(bytes.subarray(SHEET_HEADER_BYTES, pixelsAt), '图页正文'), width, height);
+  if (entry) {
+    requireFormat(SHEET_HEADER_BYTES + notesLength + pixelLength === entry.bytes, '页体布局与目录不符');
+  }
+  return { width, height, notesLength, pixelLength };
+}
+
+export function decodeSheetNotes(notesBytes, entry, header) {
+  requireFormat(notesBytes.length === header.notesLength, '页正文没有完整到达');
+  const notes = validateNotes(decodeJson(notesBytes, '图页正文'), header.width, header.height);
   return {
     entry,
     notes,
-    width,
-    height,
+    width: header.width,
+    height: header.height,
+    pixels: null,
+    textBytes: SHEET_HEADER_BYTES + header.notesLength,
+    pixelBytes: header.pixelLength,
+    bytes: entry.bytes,
+  };
+}
+
+// Reads a page's header and note block as one span when the catalog already
+// records how long that span is.
+export function decodeTextSpan(bytes, entry) {
+  const header = decodeSheetHeader(bytes.subarray(0, SHEET_HEADER_BYTES), entry);
+  requireFormat(bytes.length === SHEET_HEADER_BYTES + header.notesLength, '页正文没有完整到达');
+  return decodeSheetNotes(bytes.subarray(SHEET_HEADER_BYTES), entry, header);
+}
+
+export function decodeSheetPixels(pixelBytes, pixelLength) {
+  requireFormat(pixelBytes.length === pixelLength, '图件没有完整到达');
+  return pixelBytes;
+}
+
+export function decodeSheet(bytes, entry) {
+  const header = decodeSheetHeader(bytes, entry);
+  const pixelsAt = SHEET_HEADER_BYTES + header.notesLength;
+  requireFormat(bytes.length === pixelsAt + header.pixelLength, '页体没有完整到达');
+  const notes = validateNotes(decodeJson(bytes.subarray(SHEET_HEADER_BYTES, pixelsAt), '图页正文'), header.width, header.height);
+  return {
+    entry,
+    notes,
+    width: header.width,
+    height: header.height,
     pixels: bytes.subarray(pixelsAt),
+    textBytes: pixelsAt,
+    pixelBytes: header.pixelLength,
     bytes: bytes.length,
   };
 }

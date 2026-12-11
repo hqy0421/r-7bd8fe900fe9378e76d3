@@ -12,12 +12,12 @@ export function sectorCoverage(directory, store) {
       coveredBytes: 0,
       cells: [],
     };
-    const { state, error } = store.state(entry.id);
+    const { state, error, page } = store.state(entry.id);
     sector.sheetCount += 1;
     sector.dataBytes += entry.bytes;
     if (state === 'ready') {
       sector.readyCount += 1;
-      sector.coveredBytes += entry.bytes;
+      sector.coveredBytes += page?.textBytes ?? entry.bytes;
     }
     sector.cells.push({
       entry,

@@ -12,30 +12,29 @@ function stationNode(station) {
 }
 
 function sheetBody(page) {
-  const description = [
+  return element('div', { className: 'sheet-details' }, [
     element('p', { text: page.notes.summary, dataset: { paragraph: 0 } }),
     ...page.notes.paragraphs.map((text, index) => element('p', {
       text,
       dataset: { paragraph: index + 1 },
     })),
-  ];
+    element('div', { className: 'sheet-figure-slot' }),
+    element('p', { text: page.notes.waterLevel }),
+    element('ul', { className: 'station-list' }, page.notes.stations.map(stationNode)),
+  ]);
+}
+
+function buildFigure(page) {
   const canvas = element('canvas', {
     role: 'img',
-    'aria-label': page.entry.title + '测绘栅格',
+    'aria-label': page.entry.title + ' 测绘栅格',
   });
   drawMap(canvas, page);
-  const figure = element('figure', {}, [
+  return element('figure', {}, [
     canvas,
     element('figcaption', {
       text: '测绘栅格 ' + page.width + ' × ' + page.height + ' · 标称比例 ' + page.notes.scale,
     }),
-  ]);
-  const list = element('ul', { className: 'station-list' }, page.notes.stations.map(stationNode));
-  return element('div', { className: 'sheet-details' }, [
-    ...description,
-    figure,
-    element('p', { text: page.notes.waterLevel }),
-    list,
   ]);
 }
 
@@ -50,31 +49,112 @@ function createSheet(entry) {
     className: 'sheet',
     dataset: { sheet: entry.id, ordinal: entry.ordinal },
   }, [element('header', {}, [heading, actions]), body]);
-  return { root, actions, body, state: undefined, page: null, error: '' };
+  return {
+    entry, root, actions, body, state: undefined, page: null, error: '',
+    textBuilt: false, figureShown: false, figureKey: '', actionsKey: '',
+  };
 }
 
-function showSheet(slot, entry, record, mode) {
-  slot.root.dataset.mode = mode;
-  if (slot.state === record.state && slot.page === record.page && slot.error === record.error) {
+function actionsFor(slot, record, opened, pixels) {
+  const actions = [button('复制定位', 'link', slot.entry.id)];
+  if (!record.page) {
+    if (record.state === 'error') actions.push(button('重读该页', 'retry', slot.entry.id));
+    return actions;
+  }
+  actions.push(button('正文交接', 'notes', slot.entry.id));
+  if (record.page.pixels && opened) {
+    actions.push(button('下载图件', 'image', slot.entry.id));
+  } else {
+    const label = record.page.pixels
+      ? '显示图件'
+      : pixels.state === 'error' ? '重取图件' : '加载图件';
+    actions.push(button(label, 'picture', slot.entry.id));
+  }
+  return actions;
+}
+
+function showStatus(slot, record) {
+  const reason = record.error ? ' · ' + record.error : '';
+  slot.body.replaceChildren(element('p', {
+    className: 'sheet-status',
+    text: stateLabels[record.state] + reason,
+  }));
+  slot.textBuilt = false;
+  slot.figureShown = false;
+  slot.figureKey = '';
+}
+
+function buildText(slot, page) {
+  slot.body.replaceChildren(sheetBody(page));
+  slot.textBuilt = true;
+  slot.figureShown = false;
+  slot.figureKey = '';
+}
+
+function showFigure(slot, page, pixels, opened) {
+  const figureSlot = slot.body.querySelector('.sheet-figure-slot');
+  if (!figureSlot) return;
+  figureSlot.dataset.opened = opened ? 'yes' : 'no';
+  if (!opened) {
+    if (slot.figureShown) {
+      figureSlot.replaceChildren();
+      slot.figureShown = false;
+    }
+    slot.figureKey = 'hidden';
     return;
   }
+
+  if (page.pixels) {
+    if (slot.figureShown) return;
+    figureSlot.replaceChildren(buildFigure(page));
+    slot.figureShown = true;
+    slot.figureKey = 'shown';
+    return;
+  }
+
+  const key = pixels.state + ':' + pixels.error;
+  if (slot.figureKey === key) return;
+  slot.figureKey = key;
+  slot.figureShown = false;
+  if (pixels.state === 'reading') {
+    figureSlot.replaceChildren(element('p', { className: 'sheet-status', text: '正在取图…' }));
+  } else if (pixels.state === 'error') {
+    figureSlot.replaceChildren(element('p', {
+      className: 'sheet-status',
+      text: '图件未交付 · ' + pixels.error,
+    }));
+  } else {
+    figureSlot.replaceChildren();
+  }
+}
+
+function showSheet(slot, record, mode, pixels, opened) {
+  slot.root.dataset.mode = mode;
   slot.root.dataset.state = record.state;
+  const changed = slot.state !== record.state || slot.page !== record.page || slot.error !== record.error;
   slot.state = record.state;
   slot.page = record.page;
   slot.error = record.error;
-  const actions = [button('复制定位', 'link', entry.id)];
-  if (record.page) {
-    actions.push(button('正文交接', 'notes', entry.id), button('下载图件', 'image', entry.id));
-    slot.body.replaceChildren(sheetBody(record.page));
+
+  if (!record.page) {
+    if (changed) showStatus(slot, record);
   } else {
-    const reason = record.error ? ' · ' + record.error : '';
-    slot.body.replaceChildren(element('p', {
-      className: 'sheet-status',
-      text: stateLabels[record.state] + reason,
-    }));
-    if (record.state === 'error') actions.push(button('重读该页', 'retry', entry.id));
+    if (!slot.textBuilt) buildText(slot, record.page);
+    showFigure(slot, record.page, pixels, opened);
   }
-  slot.actions.replaceChildren(...actions);
+
+  let actionKey;
+  if (!record.page) {
+    actionKey = 'status:' + record.state;
+  } else if (opened) {
+    actionKey = 'shown:' + Boolean(record.page.pixels);
+  } else {
+    actionKey = 'hidden:' + Boolean(record.page.pixels) + ':' + pixels.state;
+  }
+  if (slot.actionsKey !== actionKey) {
+    slot.actionsKey = actionKey;
+    slot.actions.replaceChildren(...actionsFor(slot, record, opened, pixels));
+  }
 }
 
 export class SheetsPane {
@@ -96,9 +176,29 @@ export class SheetsPane {
       this.root.replaceChildren(...[...this.slots.values()].map((slot) => slot.root));
       this.root.scrollTop = 0;
     }
+    const mode = desk.window.mode;
     for (const entry of entries) {
-      showSheet(this.slots.get(entry.id), entry, desk.store.state(entry.id), desk.window.mode);
+      const slot = this.slots.get(entry.id);
+      const opened = mode === 'map' || desk.imageOpened(entry.id);
+      showSheet(slot, desk.store.state(entry.id), mode, desk.store.pixelState(entry.id), opened);
     }
+  }
+
+  // Keeps the reader's view of one sheet fixed while its figure is filled in.
+  anchor(id) {
+    const slot = this.slots.get(id);
+    if (!slot) return null;
+    const viewport = this.root.getBoundingClientRect();
+    return slot.root.getBoundingClientRect().top - viewport.top;
+  }
+
+  hold(id, top) {
+    if (top === null) return;
+    const slot = this.slots.get(id);
+    if (!slot?.root.isConnected) return;
+    const viewport = this.root.getBoundingClientRect();
+    const current = slot.root.getBoundingClientRect().top - viewport.top;
+    if (Math.abs(current - top) > 0.5) this.root.scrollTop += current - top;
   }
 
   canvas(id) {

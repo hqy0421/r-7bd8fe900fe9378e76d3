@@ -24,6 +24,7 @@ export class Desk {
     this.generation = 0;
     this.length = 3;
     this.mode = 'map';
+    this.imageWanted = new Set();
     this.edition = '';
     this.line = 'range';
     this.labelMatches = [];
@@ -71,8 +72,9 @@ export class Desk {
       this.volume = volume;
       this.window = new ReadingWindow(volume.directory, this.length);
       this.window.mode = this.mode;
-      this.store = new PageStore(volume, () => this.repaint());
+      this.store = new PageStore(volume, () => this.repaint(), (id) => this.wantsPixels(id));
       this.inspection = new Inspection();
+      this.imageWanted = new Set();
       this.labelMatches = [];
       this.queryHits = [];
       this.searchTerm = '';
@@ -110,8 +112,9 @@ export class Desk {
     this.lifecycle += 1;
     saveReadingPosition(this.volume.directory, this.window.first);
     this.notice = '阅读窗 ' + this.window.describe().title;
+    const textOnly = this.window.mode === 'text';
     for (const entry of this.window.entries()) {
-      this.store.open(entry, '阅读窗');
+      this.store.open(entry, '阅读窗', { textOnly });
     }
     this.repaint();
   }
@@ -128,8 +131,32 @@ export class Desk {
     this.mode = mode === 'text' ? 'text' : 'map';
     if (this.window) {
       this.window.mode = this.mode;
+      if (this.mode === 'map') {
+        for (const entry of this.window.entries()) {
+          if (this.store.state(entry.id).state === 'ready') {
+            void this.store.loadPixels(entry, '阅读窗');
+          }
+        }
+      }
     }
     this.repaint();
+  }
+
+  wantsPixels(id) {
+    if (!this.window || this.window.mode !== 'map') return false;
+    return this.window.entries().some((entry) => entry.id === id);
+  }
+
+  async loadImage(id, retry = false) {
+    if (!this.volume || !this.store) return null;
+    const entry = this.volume.directory.get(id);
+    if (!entry) return null;
+    this.imageWanted.add(id);
+    return this.store.loadPixels(entry, '阅图', { retry });
+  }
+
+  imageOpened(id) {
+    return this.imageWanted.has(id);
   }
 
   resume() {
@@ -156,7 +183,9 @@ export class Desk {
   async retry(id) {
     if (!this.store) return;
     const entry = this.volume.directory.get(id);
-    if (entry) await this.store.open(entry, '重读', { retry: true });
+    if (entry) {
+      await this.store.open(entry, '重读', { retry: true, textOnly: this.window?.mode === 'text' });
+    }
   }
 
   toggleInspection(id) {

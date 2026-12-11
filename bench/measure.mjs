@@ -37,7 +37,7 @@ export function reportRows(trace, filter) {
   return trace.snapshot().filter((row) => {
     switch (filter) {
       case 'pages':
-        return row.source === '卷 HTTP';
+        return row.source === '卷 HTTP' || row.source === '卷缓存';
       case 'incomplete':
         return row.state !== 'complete';
       default:
@@ -54,6 +54,7 @@ export function totalsFor(rows) {
     complete: 0,
     failed: 0,
     aborted: 0,
+    cached: 0,
     scriptBytes: 0,
     elapsed: 0,
   };
@@ -63,6 +64,7 @@ export function totalsFor(rows) {
     } else {
       totals.copies += 1;
     }
+    if (row.cached) totals.cached += 1;
     if (row.state === 'reading') totals.active += 1;
     if (row.state === 'complete') totals.complete += 1;
     if (row.state === 'error') totals.failed += 1;

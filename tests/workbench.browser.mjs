@@ -94,3 +94,115 @@ test('real Chromium observes a short response and the user recovers through the 
     assert.match(await page.locator('#available').textContent(), /N01–N03/);
   });
 });
+
+async function jumpTo(page, ordinal) {
+  await page.locator('#ordinal').fill(String(ordinal));
+  await page.locator('#jump-form button').click();
+}
+
+test('text-only mode delivers header and note bytes only, and page 17 reads without a raster', async () => {
+  await workbench(async (page) => {
+    await page.locator('#mode').selectOption('text');
+    await jumpTo(page, 17);
+    await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').waitFor();
+
+    const details = page.locator('.sheet[data-sheet="S-01"] .sheet-details');
+    await details.waitFor();
+    const text = await details.textContent();
+    assert.match(text, /进港导线/);
+    assert.equal(await page.locator('.sheet[data-sheet="S-01"] canvas').count(), 0);
+
+    const rows = await page.locator('#trace-rows tr[data-source="卷 HTTP"]').evaluateAll((nodes) => nodes.map((node) => ({
+      item: node.firstElementChild.textContent,
+      title: node.getAttribute('title'),
+      cells: [...node.children].map((cell) => cell.textContent),
+    })));
+    const forPage = rows.filter((row) => row.item.startsWith('S-01'));
+    assert.deepEqual(forPage.map((row) => row.item), ['S-01 · 正文']);
+    for (const row of forPage) {
+      assert.ok(row.title.includes('bytes ') && row.title.includes('/5560308'), row.title);
+    }
+    const arrived = forPage.reduce((sum, row) => {
+      const match = /^bytes (\d+)-(\d+)\//u.exec(row.title ?? '');
+      assert.ok(match, row.title);
+      return sum + (Number(match[2]) - Number(match[1]) + 1);
+    }, 0);
+    assert.equal(arrived, 1256);
+    assert.ok(rows.every((row) => !row.item.startsWith('S-04')));
+  });
+});
+
+test('a figure is fetched only for the opened sheet and keeps the reader in place', async () => {
+  await workbench(async (page) => {
+    await page.locator('#line').selectOption('slow');
+    await page.locator('#mode').selectOption('text');
+    await page.locator('#window-length').selectOption('3');
+    await jumpTo(page, 15);
+    await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').waitFor();
+
+    await page.evaluate(() => {
+      const viewport = document.getElementById('viewport');
+      const sheet = document.querySelector('.sheet[data-sheet="S-01"]');
+      viewport.scrollTop = sheet.offsetTop - 120;
+    });
+    const place = () => page.evaluate(() => {
+      const viewport = document.getElementById('viewport').getBoundingClientRect();
+      const sheet = document.querySelector('.sheet[data-sheet="S-01"]').getBoundingClientRect();
+      return sheet.top - viewport.top;
+    });
+    const before = await place();
+    const beforeRows = await page.locator('#trace-rows tr').count();
+
+    const sheet = page.locator('.sheet[data-sheet="S-01"]');
+    await sheet.locator('[data-action="picture"]').click();
+    await sheet.locator('canvas').waitFor();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+    const after = await place();
+    assert.ok(Math.abs(after - before) < 1, 'reader drifted ' + (after - before) + 'px');
+    assert.equal(await page.locator('.sheet[data-sheet="S-01"] canvas').count(), 1);
+    assert.equal(await page.locator('.sheet[data-sheet="S-02"] canvas').count(), 0);
+    assert.equal(await page.locator('.sheet[data-sheet="S-03"] canvas').count(), 0);
+
+    const figureRows = await page.locator('#trace-rows tr').evaluateAll((nodes) => nodes
+      .slice(0)
+      .filter((node) => node.textContent.includes('图件'))
+      .map((node) => node.textContent));
+    assert.equal(figureRows.length, 1);
+    assert.match(figureRows[0], /S-01 · 图件/);
+    assert.match(figureRows[0], /阅图／卷 HTTP/);
+    assert.equal(await page.locator('#trace-rows tr').count(), beforeRows + 1);
+    assert.match(await sheet.locator('.sheet-actions').textContent(), /下载图件/);
+  });
+});
+
+test('a figure that arrives after a fast jump stays with its own sheet', async () => {
+  await workbench(async (page) => {
+    await page.locator('#line').selectOption('slow');
+    await page.locator('#mode').selectOption('text');
+    await page.locator('#window-length').selectOption('3');
+    await jumpTo(page, 15);
+    const source = page.locator('.sheet[data-sheet="S-01"]');
+    await source.waitFor();
+    await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').waitFor();
+
+    await source.locator('[data-action="picture"]').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#trace-rows tr')]
+      .some((row) => row.textContent.includes('S-01 · 图件')));
+
+    await jumpTo(page, 20);
+    await page.locator('.sheet[data-sheet="S-04"][data-state="ready"]').waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('#trace-rows tr')]
+      .some((row) => row.textContent.includes('S-01 · 图件') && row.textContent.includes('读完')));
+
+    assert.equal(await page.locator('.sheet canvas').count(), 0);
+    const later = await page.locator('.sheet[data-sheet="S-04"] .sheet-details').textContent();
+    assert.match(later, /近岸浅槽/);
+
+    await jumpTo(page, 15);
+    await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').waitFor();
+    assert.equal(await page.locator('.sheet[data-sheet="S-01"] canvas').count(), 1);
+    assert.equal(await page.locator('.sheet[data-sheet="S-02"] canvas').count(), 0);
+    assert.match(await page.locator('.sheet[data-sheet="S-01"] .sheet-actions').textContent(), /下载图件/);
+  });
+});

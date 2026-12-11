@@ -31,15 +31,22 @@ export class FileVolume {
   }
 
   async read(entry, owner, { signal } = {}) {
+    return this.readSpan(entry, owner, entry.start, entry.end, { signal });
+  }
+
+  async readSpan(entry, owner, start, end, { signal, part = '' } = {}) {
     const trace = this.trace;
-    const row = trace.begin({ owner, item: entry.id, source: '卷内存', range: entry.range });
+    const whole = start === entry.start && end === entry.end;
+    const range = 'bytes=' + start + '-' + end;
+    const label = part ? entry.id + ' · ' + part : entry.id;
+    const row = trace.begin({ owner, item: label, source: '卷内存', range, page: entry.id, part });
     try {
       signal?.throwIfAborted();
-      const bytes = this.fileBytes.subarray(entry.start, entry.end + 1);
+      const bytes = this.fileBytes.subarray(start, end + 1);
       trace.headers(row, '内存');
       trace.chunk(row, bytes.length);
-      this.directory.verify(entry, bytes);
-      trace.complete(row, bytes.length);
+      if (whole) this.directory.verify(entry, bytes);
+      trace.complete(row, bytes.length, whole);
       return bytes;
     } catch (error) {
       trace.fail(row, error);

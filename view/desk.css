@@ -107,7 +107,10 @@ mark { color: inherit; background: #f3d79e; padding: 0 0.08em; }
 .sheet-details figure { margin: 0; }
 .sheet-details canvas { display: block; width: min(100%, 560px); height: auto; border-radius: 3px; }
 .sheet-details figcaption { font-size: 0.74rem; margin-top: 0.3rem; color: var(--weak); }
-.sheet[data-mode="text"] figure, .sheet[data-mode="text"] [data-action="image"] { display: none; }
+.sheet-figure-slot { min-height: 0; }
+.load-figure { font-size: 0.78rem; padding: 0.3rem 0.6rem; }
+.sheet[data-mode="text"] .sheet-figure-slot[data-opened="no"] { display: none; }
+.sheet[data-mode="text"] .sheet-figure-slot[data-opened="yes"] { display: block; }
 .sheet-status { margin-top: 0.72rem; font-size: 0.85rem; }
 .station-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr)); padding: 0; gap: 0.3rem; list-style: none; }
 .station-list li { border: 1px solid var(--border); border-radius: 4px; padding: 0.33rem; font-size: 0.74rem; }

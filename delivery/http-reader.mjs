@@ -85,13 +85,31 @@ export class HttpVolume {
     this.address = address;
     this.kind = 'http';
     this.line = line;
+    this.wholeBody = null;
   }
 
   async read(entry, owner, { signal } = {}) {
+    return this.readSpan(entry, owner, entry.start, entry.end, { signal });
+  }
+
+  async readSpan(entry, owner, start, end, { signal, part = '' } = {}) {
     const trace = this.trace;
-    const row = trace.begin({ owner, item: entry.id, source: '卷 HTTP', range: entry.range });
+    const whole = start === entry.start && end === entry.end;
+    const range = 'bytes=' + start + '-' + end;
+    const label = part ? entry.id + ' · ' + part : entry.id;
+    if (this.wholeBody) {
+      signal?.throwIfAborted();
+      const row = trace.begin({ owner, item: label, source: '卷缓存', range, page: entry.id, part });
+      const bytes = this.wholeBody.slice(start, end + 1);
+      trace.headers(row, '已缓存');
+      trace.cached(row);
+      if (whole) this.directory.verify(entry, bytes);
+      trace.complete(row, bytes.length, whole);
+      return bytes;
+    }
+    const row = trace.begin({ owner, item: label, source: '卷 HTTP', range, page: entry.id, part });
     try {
-      const response = await fetchLocal(this.address, { headers: { Range: entry.range }, signal });
+      const response = await fetchLocal(this.address, { headers: { Range: range }, signal });
       const responseRange = response.headers.get('Content-Range');
       trace.headers(row, response.status, responseRange);
       if (response.status !== 200 && response.status !== 206) {
@@ -101,19 +119,26 @@ export class HttpVolume {
       let expected = this.directory.size;
       if (response.status === 206) {
         const parsed = parseContentRange(responseRange);
-        if (!parsed || parsed.start !== entry.start || parsed.end !== entry.end || parsed.size !== this.directory.size) {
+        if (!parsed || parsed.start !== start || parsed.end !== end || parsed.size !== this.directory.size) {
           await response.body?.cancel();
           throw new DeliveryError('来源返回的地址与目录不符');
         }
-        expected = entry.bytes;
+        expected = end - start + 1;
       }
       const body = await readResponse(response, (count) => trace.chunk(row, count), this.directory.size);
       if (body.length !== expected) {
         throw new DeliveryError('服务端正文提前结束');
       }
-      const bytes = response.status === 206 ? body : body.slice(entry.start, entry.end + 1);
-      this.directory.verify(entry, bytes);
-      trace.complete(row, bytes.length);
+      if (response.status === 200) {
+        this.wholeBody = body;
+      }
+      const bytes = response.status === 206 ? body : body.slice(start, end + 1);
+      if (whole) {
+        this.directory.verify(entry, bytes);
+        trace.complete(row, bytes.length, true);
+      } else {
+        trace.complete(row, bytes.length, false);
+      }
       return bytes;
     } catch (error) {
       const wrapped = error instanceof TypeError
